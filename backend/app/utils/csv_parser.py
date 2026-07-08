@@ -1,123 +1,129 @@
-import csv, re
+import csv
 import logging
-from datetime import datetime
-from typing import Dict, List
+from datetime import date, datetime
+from pathlib import Path
+
+from app.services.types import CsvParseResult, TransactionRecord
 
 logger = logging.getLogger(__name__)
 
-
-def parse_transactions_csv(file_path: str) -> List[Dict]:
-    """
-    Docstring для parse_transactions_csv
-
-    :param file_path: Путь к csv файлу
-    :type file_path: str
-    :return: список транзакций из csv файла
-    :rtype: List[Dict]
-    """
-
-    transactions = []
-    skipped_rows = 0
-    logger.info(f"📂 Начинаем парсинг CSV: {file_path}")
-
-    with open(file=file_path, mode="r", encoding="utf-8") as f:
-        reader = csv.DictReader(f, delimiter=";")
-
-        try:
-            for idx, row in enumerate(reader, start=1):
-                # Пропускаем пустые строки
-                if not row.get("Дата операции"):
-                    logger.debug(f"В строке {idx}: пустая дата")
-                    skipped_rows += 1
-                    continue
-
-                # Список поддерживаемых форматов
-                date_formats = [
-                    "%d.%m.%Y %H:%M:%S",  # 23.08.2023 14:22:27
-                    "%d.%m.%Y",  # 23.08.2023
-                    "%Y-%m-%d %H:%M:%S",  # 2023-08-23 14:22:27
-                    "%Y-%m-%d",  # 2023-08-23
-                ]
-
-                # Парсим дату
-                date_str = row["Дата операции"].strip()
-                date = None
-                for fmt in date_formats:
-                    try:
-                        date = datetime.strptime(date_str, fmt).date()
-                        break
-                    except ValueError:
-                        continue
-
-                if date is None:
-                    logger.warning(f"Строка {idx}: невалидная дата '{date_str}', пропускаем")
-                    skipped_rows += 1
-                    continue
-
-                # Парсим сумму
-                amount_str = row["Сумма операции"].replace(" ", "").replace(",", ".")
-                try:
-                    amount = float(amount_str)
-
-                except ValueError:
-                    logger.warning(f"Строка {idx}: невалидная сумма '{amount_str}', пропускаем")
-                    skipped_rows += 1
-                    continue
-
-                # Парсим кэшбек
-                cashback_str = row["Сумма операции"].replace(" ", "").replace(",", ".")
-                try:
-                    cashback = float(cashback_str) if cashback_str else 0.0
-
-                except ValueError:
-                    cashback = 0.0
-                    logger.warning(f"Строка {idx}: невалидный кэшбек '{cashback_str}', ставим 0")
-
-                # Формируем структуру
-                transaction = {
-                    "date": date.isoformat(),
-                    "amount": abs(amount),
-                    "category": row["Категория"].strip(),
-                    "description": row["Описание"].strip(),
-                    "mcc": row.get("MCC", "").strip(),
-                    "cashback": cashback,
-                    "is_expense": amount < 0,
-                }
-
-                transactions.append(transaction)
-
-            logger.info(f"Парсинг завершён: {len(transactions)} транзакций загружено")
-            if skipped_rows > 0:
-                logger.warning(f"Пропущено {skipped_rows} строк с ошибками")
-
-            return transactions
-
-        except FileNotFoundError:
-            logger.error(f"Файл не найден: {file_path}")
-            raise
-        except Exception as e:
-            logger.error(f"Ошибка парсинга CSV: {e}")
-            raise
+REQUIRED_COLUMNS = {"date", "amount", "category", "description"}
+DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%d.%m.%Y", "%Y-%m-%d %H:%M:%S")
 
 
-def format_transaction_text(transaction: Dict) -> str:
-    """
-    Docstring для format_transaction_text
+class CsvValidationError(ValueError):
+    """Raised when an uploaded CSV cannot be parsed as transaction data."""
 
-    :param transaction: Принимает транзацию
-    :type transaction: Dict
-    :return: Возвращает текст с транзакцией для эмбэддингов
-    :rtype: str
 
-    """
-    text = (
-        f"{transaction['date']} "
-        f"{transaction['category']} "
-        f"{transaction['description']} "
-        f"{transaction['amount']} руб"
+def parse_transactions_csv(file_path: str | Path) -> CsvParseResult:
+    """Parse and validate a CSV file with transaction history."""
+    path = Path(file_path)
+    logger.info("Parsing transaction CSV at %s", path)
+
+    with path.open(mode="r", encoding="utf-8-sig", newline="") as file_handle:
+        sample = file_handle.read(2048)
+        file_handle.seek(0)
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;") if sample else csv.excel
+        reader = csv.DictReader(file_handle, dialect=dialect)
+
+        if reader.fieldnames is None:
+            raise CsvValidationError("CSV must include a header row.")
+
+        normalized_headers = {header.strip().lower() for header in reader.fieldnames}
+        missing_columns = REQUIRED_COLUMNS - normalized_headers
+        if missing_columns:
+            missing = ", ".join(sorted(missing_columns))
+            raise CsvValidationError(f"CSV must include columns: {missing}.")
+
+        transactions: list[TransactionRecord] = []
+        processed_rows = 0
+        skipped_rows = 0
+
+        for row in reader:
+            processed_rows += 1
+            normalized_row = {
+                key.strip().lower(): (value or "").strip()
+                for key, value in row.items()
+                if key is not None
+            }
+            try:
+                transactions.append(_parse_row(normalized_row))
+            except CsvValidationError as exc:
+                skipped_rows += 1
+                logger.warning("Skipping invalid CSV row %s: %s", processed_rows, exc)
+
+    logger.info(
+        "CSV parsing finished: processed=%s valid=%s skipped=%s",
+        processed_rows,
+        len(transactions),
+        skipped_rows,
+    )
+    return CsvParseResult(
+        transactions=transactions,
+        processed_rows=processed_rows,
+        skipped_invalid_rows=skipped_rows,
     )
 
-    if transaction.get("mcc"):
-        text += f" MCC:{transaction['mcc']}"
 
-    return text
+def format_transaction_text(transaction: TransactionRecord) -> str:
+    """Return transaction text suitable for embedding."""
+    return transaction.embedding_text()
+
+
+def _parse_row(row: dict[str, str]) -> TransactionRecord:
+    date_value = _parse_date(row.get("date", ""))
+    amount = _parse_amount(row.get("amount", ""))
+    category = row.get("category", "").strip()
+    description = row.get("description", "").strip()
+
+    if not category:
+        raise CsvValidationError("category is required")
+    if not description:
+        raise CsvValidationError("description is required")
+
+    currency = row.get("currency", "USD").strip().upper() or "USD"
+    merchant = row.get("merchant", "").strip() or None
+    mcc = row.get("mcc", "").strip() or None
+    cashback = _parse_optional_amount(row.get("cashback", ""))
+
+    return TransactionRecord(
+        date=date_value,
+        amount=abs(amount),
+        category=category,
+        description=description,
+        merchant=merchant,
+        currency=currency,
+        mcc=mcc,
+        cashback=cashback,
+        is_expense=amount < 0,
+    )
+
+
+def _parse_date(raw_value: str) -> date:
+    if not raw_value:
+        raise CsvValidationError("date is required")
+
+    for date_format in DATE_FORMATS:
+        try:
+            return datetime.strptime(raw_value, date_format).date()
+        except ValueError:
+            continue
+
+    raise CsvValidationError("date must use YYYY-MM-DD, MM/DD/YYYY, or DD.MM.YYYY format")
+
+
+def _parse_amount(raw_value: str) -> float:
+    if not raw_value:
+        raise CsvValidationError("amount is required")
+
+    cleaned = raw_value.replace(" ", "").replace(",", ".")
+    try:
+        return float(cleaned)
+    except ValueError as exc:
+        raise CsvValidationError("amount must be numeric") from exc
+
+
+def _parse_optional_amount(raw_value: str) -> float:
+    if not raw_value:
+        return 0.0
+    return _parse_amount(raw_value)

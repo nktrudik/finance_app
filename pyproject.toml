@@ -1,0 +1,27 @@
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["frontend/node_modules", "backend/models", "backend/data", "backend/logs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"backend/tests/**/*.py" = ["S101", "S105"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+asyncio_mode = "auto"
+pythonpath = ["backend"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+ignore_missing_imports = true
+mypy_path = ["backend"]
+exclude = ["frontend", "ios", "backend/models", "backend/data", "backend/logs"]

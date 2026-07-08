@@ -1,19 +1,22 @@
-# Класс пользователя, данные после регистрации
+from datetime import UTC, datetime
 
-from datetime import datetime
-
-from sqlalchemy import Column, DateTime, Integer, String
+from sqlalchemy import DateTime, String
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
 
 class User(Base):
-    """SQLAlchemy модель - структура таблицы в БД"""
+    """User account stored in the application database."""
 
     __tablename__ = "users"
 
-    id = Column(Integer, primary_key=True)  # В БД: INTEGER PRIMARY KEY
-    email = Column(String, unique=True)  # В БД: VARCHAR UNIQUE
-    username = Column(String, unique=True)  # В БД: VARCHAR UNIQUE
-    hashed_password = Column(String)  # В БД: VARCHAR
-    created_at = Column(DateTime, default=datetime.utcnow)  # В БД: TIMESTAMP
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
+    username: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        nullable=False,
+    )

@@ -1,37 +1,39 @@
-# ============================================================================
-# FINANCE APP RAG - Git Ignore
-# ============================================================================
-
-# ===== ОКРУЖЕНИЕ (СЕКРЕТЫ!) =====
 .env
 .env.local
 .env.*.local
+backend/.env
+frontend/.env
 
-# ===== БАЗА ДАННЫХ =====
 backend/data/
-*.db
-
-# ===== ЛОГИ =====
 backend/logs/
+backend/models/
+backend/temp/
+backend/storage/
+*.db
+*.sqlite
+*.sqlite3
 *.log
 
-# ===== МОДЕЛИ (HuggingFace кэш) =====
-backend/models/*
-backend/models/**/*
-*.bin
-*.pt
-*.pth
-*.pkl    
-
-# ===== QDRANT STORAGE =====
-backend/data/qdrant/
-
-# ===== PYTHON =====
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
-
-# ===== ВИРТУАЛЬНОЕ ОКРУЖЕНИЕ =====
+.venv/
 venv/
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/package-lock.json
 
-# ===== ВРЕМЕННЫЕ ФАЙЛЫ =====
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.tmp
+tmp/
 temp/

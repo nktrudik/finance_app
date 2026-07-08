@@ -1,0 +1,16 @@
+.git
+.github
+.vscode
+.idea
+backend/.env
+frontend/.env
+backend/data
+backend/logs
+backend/models
+backend/temp
+frontend/node_modules
+frontend/dist
+__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache

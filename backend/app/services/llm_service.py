@@ -1,49 +1,51 @@
 import logging
+from collections.abc import Sequence
+from typing import cast
 
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionMessageParam
 
 from app.config import config
+from app.services.types import ChatMessage
 
 logger = logging.getLogger(__name__)
 
 
 class LLMService:
-    """
-    Docstring для LLMService
-    Простой класс для вызова LLM
-    """
+    """Thin async client for the configured OpenAI-compatible LLM endpoint."""
 
-    def __init__(self):
-        api_key = config.API_KEY
-        if not api_key:
-            raise ValueError("API_KEY не найден!")
+    def __init__(self) -> None:
+        if not config.API_KEY:
+            raise ValueError("API_KEY is not configured.")
 
         self.client = AsyncOpenAI(
             base_url=config.BASE_URL,
-            api_key=api_key,
+            api_key=config.API_KEY,
             default_headers={
                 "HTTP-Referer": "https://github.com/nktrudik/finance_app",
-                "X-Title": "Finly Demo",
+                "X-Title": "Finly",
             },
         )
 
-    async def generate(self, messages, model=config.LLM_MODEL_NAME):
-        """
-        Docstring для generate
-
-        :param messages: Вопрос пользователя
-        :param model: модель
-        :return: Ответ LLM с учетом контекста
-        """
+    async def generate(
+        self,
+        messages: Sequence[ChatMessage],
+        model: str = config.LLM_MODEL_NAME,
+    ) -> str:
+        """Generate an assistant answer from chat messages."""
         try:
+            api_messages = [cast(ChatCompletionMessageParam, dict(message)) for message in messages]
             response = await self.client.chat.completions.create(
-                model=model, messages=messages, temperature=0.5, max_tokens=500
+                model=model,
+                messages=api_messages,
+                temperature=0.2,
+                max_tokens=700,
             )
-            answer = response.choices[0].message.content
-            tokens = response.usage.total_tokens
-            logger.info(f"LLM ответил ({tokens} токенов)")
-            return answer
-
-        except Exception as e:
-            logger.error(f"Генерация не состоялась, ошибка: {e}")
+        except Exception as exc:
+            logger.error("LLM generation failed: %s", exc)
             raise
+
+        answer = response.choices[0].message.content or ""
+        token_count = response.usage.total_tokens if response.usage else 0
+        logger.info("LLM response generated with %s tokens", token_count)
+        return answer

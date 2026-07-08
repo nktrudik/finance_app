@@ -1,133 +1,182 @@
-"""
-Pydantic модели для query endpoint.
-"""
-
 from datetime import datetime
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, EmailStr, Field
 
-
-class UploadStatistics(BaseModel):
-    """Статистика загрузки"""
-
-    processed_from_csv: int
-    before_upload: int
-    after_upload: int
-    added_new: int
-    updated_duplicates: int
-    deleted: int
-    mode: str
-
-
-class QueryRequest(BaseModel):
-    """Запрос от пользователя"""
-
-    query: str = Field(
-        ...,
-        min_length=3,
-        max_length=500,
-        description="Вопрос о финансах",
-        examples=["Сколько я тратил за последний месяц на супермаркеты?"],
-    )
-
-
-class SourceDocument(BaseModel):
-    """Исходная транзакция из RAG"""
-    date: str
-    amount: float
-    category: str
-    description: str
-    score: Optional[float] = None 
-
-
-class QueryResponse(BaseModel):
-    """Ответ на вопрос пользователя"""
-    query: str
-    answer: str
-    sources: List[SourceDocument] = []
-    found_count: int = 0
-
-
-class UploadResponse(BaseModel):
-    """Ответ после загрузки CSV"""
-
-    status: str
-    message: str
-    user: Dict[str, Any]
-    file: Dict[str, Any]
-    statistics: UploadStatistics
-    next_steps: Dict[str, str]
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class UserRegister(BaseModel):
-    """
-    Схема для регистрации пользователя.
+    """Registration request for a Finly account."""
 
-    Что iOS отправляет при регистрации:
-    POST /api/v1/auth/register
-    {
-        "email": "user@example.com",
-        "username": "testuser",
-        "password": "password123"
-    }
-    """
+    email: EmailStr = Field(..., description="User email address")
+    username: str = Field(..., min_length=3, max_length=50, description="Unique username")
+    password: str = Field(..., min_length=8, max_length=100, description="Account password")
 
-    email: EmailStr = Field(..., description="Email пользователя")
-    username: str = Field(..., min_length=3, max_length=50, description="Имя пользователя")
-    password: str = Field(
-        ..., min_length=8, max_length=100, description="Пароль (минимум 8 символов)"
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "email": "alex@example.com",
+                "username": "alex",
+                "password": "example-password-only",  # nosec B105
+            }
+        }
     )
-
-    # class UserLogin(BaseModel):
-    """
-    Схема для входа пользователя.
-    
-    Что iOS отправляет при логине:
-    POST /api/v1/auth/login
-    {
-        "email": "testuser",
-        "password": "password123"
-    }
-    """
-    # username: str = Field(..., description="Имя пользователя")
-    # password: str = Field(..., description="Пароль")
 
 
 class UserResponse(BaseModel):
-    """
-    Схема ответа с данными пользователя.
-
-    Что backend возвращает iOS после регистрации:
-    {
-        "id": 1,
-        "email": "user@example.com",
-        "username": "testuser",
-        "created_at": "2025-12-27T13:45:00"
-    }
-    """
+    """Public user representation returned by the API."""
 
     id: int
     email: str
     username: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True  # Позволяет создавать из SQLAlchemy объекта User
+    model_config = ConfigDict(from_attributes=True)
 
 
 class Token(BaseModel):
-    """
-    Схема JWT токена.
+    """JWT bearer token response."""
 
-    Что backend возвращает iOS после успешного логина:
-    {
-        "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-        "token_type": "bearer"
-    }
+    access_token: str = Field(..., description="JWT access token")
+    token_type: str = Field(default="bearer", description="Token type")
 
-    iOS сохраняет этот токен и отправляет в заголовках:
-    Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
-    """
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "access_token": "example.jwt.token",  # nosec B105
+                "token_type": "bearer",  # nosec B105
+            }
+        }
+    )
 
-    access_token: str = Field(..., description="JWT токен")
-    token_type: str = Field(default="bearer", description="Тип токена (всегда bearer)")
+
+class UserSummary(BaseModel):
+    """User data included in upload responses."""
+
+    id: int
+    email: str
+
+
+class UploadedFileSummary(BaseModel):
+    """Uploaded file metadata."""
+
+    name: str
+    size_kb: float
+
+
+class UploadStatistics(BaseModel):
+    """CSV ingestion and indexing statistics."""
+
+    processed_rows: int
+    inserted_rows: int
+    updated_duplicates: int
+    skipped_invalid_rows: int
+    total_indexed_transactions: int
+    mode: str
+
+
+class UploadNextSteps(BaseModel):
+    """Useful API paths after a successful upload."""
+
+    assistant_query: str
+    transaction_stats: str
+    openapi_docs: str
+
+
+class UploadResponse(BaseModel):
+    """Response returned after indexing uploaded transactions."""
+
+    status: str
+    message: str
+    user: UserSummary
+    file: UploadedFileSummary
+    statistics: UploadStatistics
+    next_steps: UploadNextSteps
+
+
+class SourceDocument(BaseModel):
+    """Source transaction used by the assistant."""
+
+    id: str
+    date: str
+    amount: float
+    category: str
+    description: str
+    merchant: str | None = None
+    currency: str = "USD"
+    score: float | None = None
+
+
+class QueryRequest(BaseModel):
+    """Natural-language question for the Finly assistant."""
+
+    query: str = Field(
+        ...,
+        min_length=3,
+        max_length=500,
+        description="Question about uploaded transaction history",
+    )
+
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"query": "How much did I spend on restaurants last month?"}}
+    )
+
+
+class CategorySpend(BaseModel):
+    """Total spending for one category."""
+
+    category: str
+    total: float
+    count: int
+
+
+class MerchantSpend(BaseModel):
+    """Total spending for one merchant or description."""
+
+    merchant: str
+    total: float
+    count: int
+
+
+class MonthlySpend(BaseModel):
+    """Monthly spending total."""
+
+    month: str
+    total: float
+    count: int
+
+
+class RecurringCandidate(BaseModel):
+    """Potential recurring transaction pattern."""
+
+    merchant: str
+    category: str
+    occurrences: int
+    average_amount: float
+
+
+class SpendingSummary(BaseModel):
+    """Deterministic finance analytics returned by the backend."""
+
+    total_spending: float
+    transaction_count: int
+    spending_by_category: list[CategorySpend] = Field(default_factory=list)
+    top_merchants: list[MerchantSpend] = Field(default_factory=list)
+    monthly_summary: list[MonthlySpend] = Field(default_factory=list)
+    recurring_candidates: list[RecurringCandidate] = Field(default_factory=list)
+    biggest_expenses: list[SourceDocument] = Field(default_factory=list)
+
+
+class QueryResponse(BaseModel):
+    """Assistant answer with source transactions and optional analytics."""
+
+    query: str
+    answer: str
+    sources: list[SourceDocument] = Field(default_factory=list)
+    found_count: int = 0
+    analytics: SpendingSummary | None = None
+
+
+class HealthResponse(BaseModel):
+    """Application health response."""
+
+    status: str
+    services: dict[str, str | int]

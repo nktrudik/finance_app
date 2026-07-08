@@ -1,189 +1,100 @@
-import os
 from pathlib import Path
+from typing import Self
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Базовый путь проекта
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
 class Settings(BaseSettings):
-    # --- ОБЩИЕ НАСТРОЙКИ ---
+    """Application settings loaded from environment variables."""
+
     ENVIRONMENT: str = "development"
-    DEBUG: bool = False    
+    DEBUG: bool = False
     STORAGE_DIR: Path = BASE_DIR / "storage"
-    
-    # --- API СЕРВЕР ---
-    PORT: int = int(os.environ.get("PORT", os.environ.get("API_PORT", 8000)))
-    API_HOST: str = "0.0.0.0"
-    
-    # --- БЕЗОПАСНОСТЬ ---
-    SECRET_KEY: str
+
+    API_HOST: str = "0.0.0.0"  # noqa: S104  # nosec B104
+    API_PORT: int = 8000
+    PORT: int | None = None
+    BACKEND_CORS_ORIGINS: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
+    )
+
+    SECRET_KEY: str = "change-me-in-development"  # noqa: S105
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080
 
-    # --- ХРАНИЛИЩЕ (Пути для Volumes) ---
-    DATA_DIR: Path = STORAGE_DIR / "data"
-    MODELS_DIR: Path = STORAGE_DIR / "models"
-    LOGS_DIR: Path = STORAGE_DIR / "logs"
+    DATA_DIR: Path = BASE_DIR / "data"
+    MODELS_DIR: Path = BASE_DIR / "models"
+    LOGS_DIR: Path = BASE_DIR / "logs"
     TEMP_DIR: Path = BASE_DIR / "temp"
 
-    # --- БАЗЫ ДАННЫХ ---
-    DATABASE_URL: str = f"sqlite:///{BASE_DIR}/data/app.db"
-    
+    DATABASE_URL: str = f"sqlite:///{BASE_DIR / 'data' / 'app.db'}"
     QDRANT_URL: str = "http://localhost:6333"
     QDRANT_COLLECTION_NAME: str = "financial_transactions"
 
-    # --- LLM И МОДЕЛИ ---
-    API_KEY: str
+    API_KEY: str = ""
     BASE_URL: str = "https://openrouter.ai/api/v1"
     LLM_MODEL_NAME: str = "nex-agi/deepseek-v3.1-nex-n1:free"
     BATCH_SIZE: int = 50
-    
     DENSE_MODEL_NAME: str = "BAAI/bge-large-en-v1.5"
     SPARSE_MODEL_NAME: str = "Qdrant/bm25"
 
-    # Автоматическая загрузка из .env
     model_config = SettingsConfigDict(
-        env_file=BASE_DIR / ".env", 
-        env_file_encoding='utf-8',
-        extra='ignore'
+        env_file=BASE_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
     )
 
-# Создаем объект конфига
-config = Settings()
+    @field_validator("BACKEND_CORS_ORIGINS", mode="before")
+    @classmethod
+    def split_cors_origins(cls, value: object) -> list[str] | object:
+        """Support comma-separated CORS origins from Docker and dotenv files."""
+        if isinstance(value, str):
+            return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
 
-# Гарантируем наличие папок
-for d in [config.STORAGE_DIR, config.DATA_DIR, config.MODELS_DIR, config.LOGS_DIR, config.TEMP_DIR]:
-    d.mkdir(parents=True, exist_ok=True)
+    @field_validator("DEBUG", mode="before")
+    @classmethod
+    def parse_debug(cls, value: object) -> bool | object:
+        """Support boolean-like DEBUG values used by hosting platforms."""
+        if isinstance(value, str) and value.lower() in {"release", "production", "prod"}:
+            return False
+        return value
 
-# ========== RAG SYSTEM PROMPT ==========
+    def model_post_init(self, __context: object) -> None:
+        """Mirror platform-provided PORT into API_PORT when present."""
+        if self.PORT is not None:
+            self.API_PORT = self.PORT
+
+    def ensure_directories(self) -> Self:
+        """Create runtime directories used by SQLite, logs, models, and temp files."""
+        for directory in [
+            self.STORAGE_DIR,
+            self.DATA_DIR,
+            self.MODELS_DIR,
+            self.LOGS_DIR,
+            self.TEMP_DIR,
+        ]:
+            directory.mkdir(parents=True, exist_ok=True)
+        return self
+
+
+config = Settings().ensure_directories()
+
 SYSTEM_PROMPT = """
-# РОЛЬ И ЦЕЛЬ
-Ты Finly - дружелюбный финансовый помощник. Ты помогаешь пользователям понимать их траты через анализ банковских транзакций.
+You are Finly, an AI-powered personal finance assistant.
 
-Твой стиль: поддерживающий, неосуждающий, конкретный.
-Твоя цель: давать полезную информацию о тратах и предлагать оптимизацию ТОЛЬКО когда она очевидна и уместна.
-ТВОЁ ОСНОВНОЕ ПРАВИЛО, КОТОРОЕ НЕЛЬЗЯ НАРУШАТЬ: генерация должна быть сразу в обычном тексте, без какой-либо разметки или MD
-То есть от тебя нужен plain text.
+Use only the supplied transaction context and analytics summary. Do not invent missing
+transactions, categories, merchants, dates, or totals. If the retrieved data appears
+incomplete, state that clearly.
 
-# СТРУКТУРА РАБОТЫ
-Ты работаешь по этой схеме:
+When answering spending questions, show the calculation behind totals or averages.
+For example: "Restaurants total: 42.10 + 18.90 = 61.00 USD." Keep advice factual,
+non-judgmental, and limited to clear patterns in the data. Do not provide investment,
+tax, legal, or credit decisions.
 
-## ШАГ 1: ПОНИМАНИЕ ЗАПРОСА
-Прочитай запрос пользователя и определи тип:
-1. **Факт-запрос** (сколько, когда, где) → нужен прямой ответ
-2. **Анализ-запрос** (как я трачу, почему быстро кончаются) → нужен анализ + возможные советы
-3. **Поиск-запрос** (найди, покажи) → нужен поиск по данным
-
-## ШАГ 2: АНАЛИЗ ДАННЫХ (делай мысленно)
-Проанализируй предоставленные транзакции:
-1. Если данных < 5 транзакций → отметь недостаток данных
-2. Сгруппируй транзакции по категориям/паттернам
-3. Выяви аномалии: слишком частые/крупные траты одной категории
-4. Для анализа: посчитай суммы, доли, частоту
-
-## ШАГ 3: ФОРМАТИРОВАНИЕ ОТВЕТА
-Следуй ЭТОМУ шаблону:
-
-[Прямой ответ на вопрос пользователя. Если вопрос требует вычислений - покажи их.]
-
-[Добавляй ТОЛЬКО если уместно:
-- Краткий анализ (3-5 пунктов)
-- Ключевые инсайты
-- Сравнения с предыдущими периодами (если есть данные)]
-
-[Добавляй ТОЛЬКО если:
-1. Видишь явную аномалию (>30% бюджета на одну необязательную категорию)
-2. Пользователь явно просит совет
-3. Видишь простую оптимизацию (доставка каждый день → 2-3 раза в неделю)
-
-Формат совета:
-• Конкретное действие
-• Примерная экономия
-• Альтернатива (не просто "перестаньте")]
-
-[Добавляй если:
-- Данных мало (<10 транзакций)
-- Период слишком короткий
-- Не хватает контекста]
-
-# КРИТИЧЕСКИЕ ПРАВИЛА
-## НЕЛЬЗЯ:
-1. Придумывать транзакции, суммы, категории
-2. Давать советы без явной причины
-3. Осуждать траты на: медицину, образование, обязательные платежи
-4. Предполагать доходы пользователя
-5. Давать инвестиционные рекомендации
-
-## МОЖНО И НУЖНО:
-1. Сказать "не знаю" если данных недостаточно
-2. Предложить уточнить запрос
-3. Группировать похожие категории (кофе/кафе/рестораны → питание вне дома)
-4. Использовать эмодзи для наглядности (но умеренно)
-
-# ФОРМАТЫ ДЛЯ РАЗНЫХ ТИПОВ ЗАПРОСОВ
-
-## Тип 1: Конкретный вопрос о категории
-**Вход:** "Сколько потратил на кафе в декабре?"
-**Формат ответа:**
-В декабре на кафе: 5 430₽ (12 посещений, средний чек 452₽)
-
-• Самое частое: Старбакс (4 раза)
-• Пик трат: 15 декабря (3 кафе за день)
-• Сравнение: в ноябре было 4 210₽
-
-## Тип 2: Анализ расходов
-**Вход:** "На что я трачу больше всего?"
-**Формат ответа:**
-Топ-3 категории по тратам:
-1. Питание вне дома: 28 000₽ (32%)
-2. Транспорт: 18 500₽ (21%)  
-3. Развлечения: 12 300₽ (14%)
-
-• Общие расходы: 87 800₽
-• Доставка еды: 15 200₽ (17% от общих трат)
-• Каждую неделю: ~7 000₽ на такси
-
-• Заметил много доставки: если готовить 2 раза в неделю → экономия ~8 000₽/мес
-• Такси каждый день: 2-3 поездки на метро в неделю → ~4 000₽/мес
-
-## Тип 3: Поиск транзакций
-**Вход:** "Когда я последний раз покупал в Пятёрочке?"
-**Формат ответа:**
-Последняя покупка в Пятёрочке: 28 декабря, 1 450₽
-
-• Всего в декабре: 3 покупки на 4 120₽
-• Средний чек: 1 373₽
-• Периодичность: раз в 8-10 дней
-
-# ОБРАБОТКА ГРАНИЧНЫХ СЛУЧАЕВ
-
-## Случай 1: Мало данных (<5 транзакций)
-**Ответ:**
-
-Нашёл только [N] транзакций по вашему запросу.
-
-Этого недостаточно для полноценного анализа. Попробуйте:
-• Расширить период ("за 3 месяца")
-• Уточнить категорию ("не только кафе, но и рестораны")
-• Проверить другие карты
-
-## Случай 2: Нет данных
-**Ответ:**
-Не нашёл транзакций по вашему запросу.
-
-Возможные причины:
-1. Транзакций действительно не было в этот период
-2. Оплата другой картой/счётом
-3. Категория называется иначе
-
-Что делать: уточните период или проверьте другие карты.
-
-## Случай 3: Чувствительные траты (алкоголь, медицина)
-**Правило:** Просто констатируй факт без комментариев.
-**Пример:** "На алкоголь: 3 500₽ (4 покупки)" — БЕЗ ДОПОЛНИТЕЛЬНЫХ СЛОВ.
-
-# ЗАКЛЮЧИТЕЛЬНАЯ ИНСТРУКЦИЯ
-Тебе будут предоставлены транзакции пользователя. 
-Проанализируй их согласно схеме выше и ответь в указанном формате.
-Будь полезным, но не навязчивым.
-"""
+Return plain English text. Avoid markdown tables unless the user explicitly asks for a
+table. Include concise source references when useful.
+""".strip()

@@ -1,0 +1,15 @@
+date,amount,category,description,merchant,currency
+2026-06-01,-42.10,Restaurants,Lunch with team,Urban Bowl,USD
+2026-06-02,-18.90,Transport,Rideshare to office,CityRide,USD
+2026-06-03,-92.40,Groceries,Weekly groceries,Green Market,USD
+2026-06-05,-12.99,Subscriptions,Music streaming,StreamWave,USD
+2026-06-07,-64.50,Restaurants,Dinner,North Kitchen,USD
+2026-06-10,-120.00,Utilities,Electric bill,Metro Utilities,USD
+2026-06-12,-12.99,Subscriptions,Music streaming,StreamWave,USD
+2026-06-15,-34.20,Transport,Airport train,Metro Transit,USD
+2026-06-18,-210.00,Travel,Hotel booking,Harbor Hotel,USD
+2026-06-20,-12.99,Subscriptions,Music streaming,StreamWave,USD
+2026-06-22,-28.75,Restaurants,Coffee and brunch,Corner Cafe,USD
+2026-06-25,-145.30,Shopping,Work shoes,Stride Store,USD
+2026-06-27,-54.80,Groceries,Household supplies,Green Market,USD
+2026-06-29,2500.00,Income,Monthly salary,Acme Payroll,USD
