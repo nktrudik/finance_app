@@ -221,3 +221,7 @@ pytest
 - Add more deterministic query planners for date ranges and category matching.
 - Add screenshots and a short demo video.
 - Replace MVP token storage with production-grade session handling.
+
+## Native iOS demo
+
+The offline SwiftUI app is in [`ios/Finly`](ios/Finly/README.md). Open `ios/Finly/Main.xcodeproj` in Xcode 26.2 or newer, select the **Finly** scheme, and run on iOS 18.5+. Demo credentials: `demo / finly2026`. The native demo includes local transactions, CSV import, a finance chat, and demo subscription plans; it does not require the backend.
